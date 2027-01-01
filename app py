@@ -82,3 +82,101 @@ def is_untested(df: pd.DataFrame, idx: int, ztype: str, prox: float, dist: float
   if ztype == "Supply":
     return (not bool((fut["High"] >= prox - tol).any())) and (cmp < dist - tol)
   return (not bool((fut["Low"] <= prox + tol).any())) and (cmp > dist + tol)
+def find_strong_zones(df: pd.DataFrame, tf: str, leg_out_atr: float) -> list[dict]:
+  out = []
+  if df is None or len(df) < 25:
+    return out
+  cmp_price = float(df["Close"].iloc[-1])
+  atr = calc_atr(df, 14)
+
+  for i in range(15, len(df) - 1):
+    a = float(atr.iloc[i]) if pd.notna(atr.iloc[i]) else 0.0
+    if a <= 0:
+      continue
+    c1, c2, c3 = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
+    c1_rng = float(c1["High"] - c1["Low"])
+    c3_rng = float(c3["High"] - c3["Low"])
+    if not is_small_boring(c2, a, c1_rng):
+      continue
+    if c3_rng < LEG_OUT_VS_LEG_IN * c1_rng:
+      continue
+
+    top = max(float(c2["Open"]), float(c2["Close"]))
+    bot = min(float(c2["Open"]), float(c2["Close"]))
+    ts = df.index[i].strftime("%Y-%m-%d %H:%M") if hasattr(df.index[i], "strftime") else str(df.index[i])
+
+    # Demand: DBR / RBR (मोठी हिरवी c3)
+    if is_strong_impulse(c3, a, "up", leg_out_atr, LEG_OUT_BODY_RATIO):
+      pat = "DBR" if is_strong_impulse(c1, a, "down", IMPULSE_IN_ATR, 0.55) else (
+          "RBR" if is_strong_impulse(c1, a, "up", IMPULSE_IN_ATR, 0.55) else None
+      )
+      if pat and top > float(c2["Low"]):
+        prox, dist = top, float(c2["Low"])
+        if is_untested(df, i, "Demand", prox, dist, cmp_price):
+          mid = round((prox + dist) / 2, 2)
+          dist_pct = round(abs(cmp_price - mid) / cmp_price * 100, 2)
+          out.append({"tf": tf, "type": "Demand", "pat": pat, "time": ts, "prox": round(prox, 2), "dist": round(dist, 2), "mid": mid, "cmp": round(cmp_price, 2), "dist_pct": dist_pct, "c3_atr": round(c3_rng / a, 2)})
+
+    # Supply: RBD / DBD (मोठी लाल c3)
+    if is_strong_impulse(c3, a, "down", leg_out_atr, LEG_OUT_BODY_RATIO):
+      pat = "RBD" if is_strong_impulse(c1, a, "up", IMPULSE_IN_ATR, 0.55) else (
+          "DBD" if is_strong_impulse(c1, a, "down", IMPULSE_IN_ATR, 0.55) else None
+      )
+      if pat and float(c2["High"]) > bot:
+        prox, dist = bot, float(c2["High"])
+        if is_untested(df, i, "Supply", prox, dist, cmp_price):
+          mid = round((prox + dist) / 2, 2)
+          dist_pct = round(abs(cmp_price - mid) / cmp_price * 100, 2)
+          out.append({"tf": tf, "type": "Supply", "pat": pat, "time": ts, "prox": round(prox, 2), "dist": round(dist, 2), "mid": mid, "cmp": round(cmp_price, 2), "dist_pct": dist_pct, "c3_atr": round(c3_rng / a, 2)})
+  return out
+
+
+def send_tg(row: dict) -> bool:
+  tok = str(st.secrets.get("TELEGRAM_BOT_TOKEN", os.getenv("TELEGRAM_BOT_TOKEN", ""))).strip()
+  cid = str(st.secrets.get("TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", ""))).strip()
+  if not tok or not cid:
+    return False
+  now_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+  msg = (
+      f"🎯 *STRONG C3 MIDPOINT ALERT*\n"
+      f"• `{row['sym']}` | `{row['tf']}` | `{row['pat']}` ({row['type']}) | C3 ATR: `{row['c3_atr']}`\n"
+      f"• Mid: *{row['mid']}* (P: `{row['prox']}` | D: `{row['dist']}`) | CMP: `{row['cmp']}` | Dist: `{row['dist_pct']}%`\n"
+      f"• IST: `{now_ist}`"
+  )
+  r = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "Markdown"}, timeout=10)
+  return r.ok
+
+
+st.set_page_config(page_title="Strong C3 S&D Scanner", layout="wide")
+st.title("NSE S&D Scanner — Strong Leg-Out (c3)")
+
+syms = st.multiselect("Stocks", SYMBOLS, default=SYMBOLS[:5])
+tfs = st.multiselect("Timeframes", list(TF_MAP.keys()), default=["15m", "1h", "1D"])
+leg_out_atr = st.slider("3rd Candle Min ATR (Strong)", 1.0, 3.0, LEG_OUT_MIN_ATR, 0.05)
+near_pct = st.number_input("Alert Near CMP %", 0.1, 10.0, 1.5, 0.25)
+
+if "sent_keys" not in st.session_state:
+  st.session_state["sent_keys"] = set()
+
+if st.button("Scan", type="primary"):
+  rows = []
+  for s in syms:
+    for tf in tfs:
+      df = fetch_ohlc(s, tf)
+      for z in find_strong_zones(df, tf, leg_out_atr):
+        rows.append({"sym": s, **z})
+  st.session_state["rows"] = rows
+
+rows = st.session_state.get("rows", [])
+if rows:
+  df_out = pd.DataFrame(rows).sort_values(["dist_pct", "c3_atr"], ascending=[True, False])
+  st.dataframe(df_out, use_container_width=True)
+  if st.button("Send Midpoint Alerts"):
+    sent_cnt = 0
+    for r in rows:
+      if r["dist_pct"] <= near_pct:
+        k = f"{r['sym']}|{r['tf']}|{r['pat']}|{r['prox']}|{r['dist']}|{r['mid']}"
+        if k not in st.session_state["sent_keys"] and send_tg(r):
+          st.session_state["sent_keys"].add(k)
+          sent_cnt += 1
+    st.success(f"{sent_cnt} अलर्ट पाठवले.")
