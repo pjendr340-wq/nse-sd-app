@@ -233,33 +233,7 @@ def detect_4_sd_patterns(
   return deduped
 
 
-def build_pattern_chart(df: pd.DataFrame, sym: str, tf: str, zone: dict, zoom_tight: bool = True) -> go.Figure:
-  pad_before, pad_after = (12, 12) if zoom_tight else (28, 35)
-  win_start = max(0, int(zone["leg_in_idx"]) - pad_before)
-  win_end = min(len(df), int(zone["leg_out_idx"]) + pad_after + 1)
-  sub = df.iloc[win_start:win_end].copy()
-  x_labels = [t.strftime("%d %b %H:%M") if hasattr(t, "strftime") else str(t) for t in sub.index]
-  fig = go.Figure(data=[go.Candlestick(
-      x=x_labels, open=sub["Open"], high=sub["High"], low=sub["Low"], close=sub["Close"],
-      increasing_line_color="#16a34a", increasing_fillcolor="#22c55e",
-      decreasing_line_color="#dc2626", decreasing_fillcolor="#ef4444", name=sym,
-  )])
-  bs_pos = int(zone["base_start_idx"]) - win_start
-  last_pos = max(0, len(x_labels) - 1)
-  y_top, y_bot = max(float(zone["proximal"]), float(zone["distal"])), min(float(zone["proximal"]), float(zone["distal"]))
-  line_col = "#22c55e" if zone["type"] == "Demand" else "#ef4444"
-  fig.add_shape(type="rect", x0=max(0, bs_pos - 0.45), x1=last_pos, y0=y_bot, y1=y_top, fillcolor="rgba(250,204,21,0.22)", line=dict(color=line_col, width=2))
-  fig.add_hline(y=zone["proximal"], line_dash="dash", line_color="#f59e0b", line_width=1.6, annotation_text=f"ENTRY {zone['proximal']}", annotation_position="top right")
-  fig.add_hline(y=zone["distal"], line_dash="dot", line_color=line_col, line_width=1.6, annotation_text=f"SL {zone['distal']}", annotation_position="bottom right")
-  pat_slice = sub.iloc[max(0, bs_pos - 2) : min(len(sub), int(zone["base_end_idx"]) - win_start + 4)] or sub
-  y_min, y_max = min(float(pat_slice["Low"].min()), y_bot), max(float(pat_slice["High"].max()), y_top)
-  margin = max((y_max - y_min) * 0.20, 0.5)
-  fig.update_layout(
-      title=dict(text=f"{sym} [{tf}] {zone['pattern']} ({zone['type']}) [UNTESTED] | E:{zone['proximal']} | SL:{zone['distal']} | D:{zone['dist_pct']}%", font=dict(size=12), y=0.97),
-      xaxis_rangeslider_visible=False, yaxis=dict(range=[y_min - margin, y_max + margin]),
-      height=560, template="plotly_dark", margin=dict(l=15, r=15, t=95, b=20),
-  )
-  return fig
+ 
 st.set_page_config(page_title="NSE Untested 4 S&D Scanner", layout="wide")
 st.title("NSE Supply & Demand — Tested OFF (UNTESTED ONLY)")
 st.caption(f"IST: {datetime.now(IST).strftime('%Y-%m-%d %H:%M:%S')} | Tested Zones: BLOCKED")
