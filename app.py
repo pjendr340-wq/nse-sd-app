@@ -621,4 +621,4 @@ st.caption("फक्त Fresh / Untested झोनच दाखवले जा
 
 if st.button("Scan & Show Pattern Chart", type="primary"):
   if not active_tfs:
-    st.warning("कमीत कमी एक Timeframe निवडात वा 'A
+    st.info("स्कॅन केल्या उपरांत हांगा पॅटर्न चार्ट दिसतलो.")
